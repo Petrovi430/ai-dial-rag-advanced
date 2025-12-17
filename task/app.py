@@ -5,6 +5,7 @@ from task.embeddings.text_processor import TextProcessor, SearchMode
 from task.models.conversation import Conversation
 from task.models.message import Message
 from task.models.role import Role
+import os
 
 
 SYSTEM_PROMPT = """You are a RAG-powered assistant that assists users with their questions about microwave usage.
@@ -29,16 +30,12 @@ USER_PROMPT = """##RAG CONTEXT:
 
 
 embeddings_client = DialEmbeddingsClient(
-    # TODO:
-    #  Add:
-    #  - deployment_name: 'text-embedding-3-small-1'
-    #  - api_key: API_KEY
+    deployment_name='text-embedding-3-small-1', #text-embedding-005
+    api_key=API_KEY
 )
 completion_client = DialChatCompletionClient(
-    # TODO:
-    #  Add:
-    #  - deployment_name: 'gpt-4o'
-    #  - api_key: API_KEY
+    deployment_name='gpt-4o',
+    api_key=API_KEY
 )
 
 text_processor = TextProcessor(
@@ -59,11 +56,21 @@ def main():
 
     load_context = input("\nLoad context to VectorDB (y/n)? > ").strip()
     if load_context.lower().strip() in ['y', 'yes']:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        file_path = os.path.join(script_dir, 'embeddings', 'microwave_manual.txt')
         # TODO:
         #  With `text_processor` process text file:
         #  - file_name: 'embeddings/microwave_manual.txt'
         #  - chunk_size: 150 (or you can experiment, usually we set it as 300)
         #  - overlap: 40 (chars overlap from previous chunk)
+        # Process text file with text_processor
+        text_processor.process_text_file(
+            file_name=file_path,
+            chunk_size=150,
+            overlap=40,
+            dimensions=1536,
+            truncate_table=True
+        )
 
         print("="*100)
 
@@ -88,7 +95,14 @@ def main():
         #  - top_k: 5 (limit of searched results in VectorDB), experiment with different numbers
         #  - score_threshold: 0.5 (experiment with different numbers, 0.1 -> 0.99)
         #  - dimensions=384
-        context = None
+        # Get context by user_request via text_processor.search()
+        context = text_processor.search(
+            search_mode=SearchMode.COSINE_DISTANCE,
+            user_request=user_request,
+            top_k=5,
+            score_threshold=0.5,
+            dimensions=1536
+        )
 
 
         # Step 2: Augmentation
@@ -100,7 +114,14 @@ def main():
         #           - query=user_request
         #       - assign to `augmented_prompt`
         #  2. Add User message with Augmented content to `conversation`
-        augmented_prompt = None
+        # Make Augmentation: format USER_PROMPT with context and query
+        augmented_prompt = USER_PROMPT.format(
+            context="\n\n".join(context),
+            query=user_request
+        )
+        
+        # Add User message with Augmented content to conversation
+        conversation.add_message(Message(Role.USER, augmented_prompt))
 
         print(f"Prompt:\n{augmented_prompt}")
 
@@ -110,6 +131,8 @@ def main():
         # TODO:
         #  1. Call `completion_client.get_completion()` with message history from conversation, and assign to `ai_message`
         #  2. Add AI message to `conversation` history
+        ai_message = completion_client.get_completion(conversation.get_messages())
+        conversation.add_message(ai_message)
         print(f"✅ RESPONSE:\n{ai_message.content}")
         print("=" * 100)
 

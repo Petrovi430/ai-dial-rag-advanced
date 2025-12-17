@@ -1,3 +1,4 @@
+import os
 from enum import StrEnum
 
 import psycopg2
@@ -54,44 +55,59 @@ class TextProcessor:
         if overlap >= chunk_size:
             raise ValueError("overlap should be lower than chunkSize")
 
-        # TODO:
-        #  1. Truncate table if truncate_table == True (call the `_truncate_table()` method)
-        #  2. Open file and get content:
-        #       a. with open(file_name, 'r', encoding='utf-8') as file:
-        #       b. assign file.read() to `content`
-        #  3. Generate text chunks from `content`, use method `chunk_text()`
-        #  4. Generate dict with indexed embeddings for generated `chunks` via `embeddings_client.get_embeddings()`
-        #     and assign them to `embeddings` variable
+        # Truncate table if truncate_table == True
+        if truncate_table:
+            self._truncate_table()
+        
+        # Open file and get content
+        with open(file_name, 'r', encoding='utf-8') as file:
+            content = file.read()
+        
+        # Generate text chunks from content
+        chunks = chunk_text(content, chunk_size, overlap)
+        
+        # Generate dict with indexed embeddings for generated chunks
+        embeddings = self.embeddings_client.get_embeddings(chunks, dimensions)
 
         print(f"Processing document: {file_name}")
         print(f"Total chunks: {len(chunks)}")
         print(f"Total embeddings: {len(embeddings)}")
 
-        # TODO:
-        #  1. Iterate through len of `chunks` (for i in range(len(chunks)))
-        #  2. Save chunk with corresponding embedding to DB (use `_save_chunk()` method)
+        # Extract document name from file path
+        document_name = os.path.basename(file_name)
+        if len(document_name) > 64:
+            document_name = document_name[:64]
+        
+        # Iterate through chunks and save them with corresponding embeddings to DB
+        for i in range(len(chunks)):
+            chunk = chunks[i]
+            embedding = embeddings.get(i)
+            if embedding is not None:
+                self._save_chunk(embedding, chunk, document_name)
 
 
     def _truncate_table(self):
         """Truncate the vectors table"""
-        # TODO:
-        #  1. Open connection (with self._get_connection() as conn)
-        #  2. Get `cursor` (with conn.cursor() as cursor)
-        #  3. Execute query `TRUNCATE TABLE vectors` with `cursor`
-        #  4. Make connection commit
+        with self._get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("TRUNCATE TABLE vectors")
+                conn.commit()
 
     def _save_chunk(self, embedding: list[float], chunk: str, document_name: str):
         """Save chunk with embedding to database"""
-        # TODO:
-        #  1. Need convert embeddings list[float] to string and wrap embeddings into []
-        #       - f"[{','.join(map(str, embedding))}]"
-        #       - assign to `vector_string` variable
-        #  2. Open connection to DB
-        #  3. Get `cursor`
-        #  4. Execute query:
-        #       - query: INSERT INTO vectors (document_name, text, embedding) VALUES (%s, %s, %s::vector)
-        #       - vars: (document_name, chunk, vector_string)
-        #  5. Make connection commit
+        # Convert embeddings list[float] to string and wrap embeddings into []
+        vector_string = f"[{','.join(map(str, embedding))}]"
+        
+        # Open connection to DB and get cursor
+        with self._get_connection() as conn:
+            with conn.cursor() as cursor:
+                # Execute query
+                cursor.execute(
+                    "INSERT INTO vectors (document_name, text, embedding) VALUES (%s, %s, %s::vector)",
+                    (document_name, chunk, vector_string)
+                )
+                # Make connection commit
+                conn.commit()
 
 
 
@@ -117,12 +133,15 @@ class TextProcessor:
         if score_threshold < 0 or score_threshold > 1:
             raise ValueError("score_threshold must be in [0.0..., 0.99...] range")
 
-        # TODO:
-        #  1. Generate dict with indexed embeddings for generated `chunks` via `embeddings_client.get_embeddings()`.
-        #     With this request we convert original user request into embedding for further vector search in DB.
-        #  2. Need convert embeddings list[float] to string and wrap embeddings into []
-        #       - f"[{','.join(map(str, embedding))}]"
-        #       - assign to `vector_string` variable
+        # Generate dict with indexed embeddings for user request via embeddings_client.get_embeddings()
+        # With this request we convert original user request into embedding for further vector search in DB
+        embeddings_dict = self.embeddings_client.get_embeddings([user_request], dimensions)
+        
+        # Get the embedding at index 0 (since we only passed one user_request)
+        embedding = embeddings_dict[0]
+        
+        # Convert embeddings list[float] to string and wrap embeddings into []
+        vector_string = f"[{','.join(map(str, embedding))}]"
 
         if search_mode == SearchMode.COSINE_DISTANCE:
             max_distance = 1.0 - score_threshold
@@ -132,12 +151,12 @@ class TextProcessor:
         retrieved_chunks = []
         with self._get_connection() as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cursor:
-                # TODO:
-                #  1. Execute query:
-                #       - query: Use `_get_search_query(search_mode)` method. Please take a look at query!
-                #       - vars: (vector_string, vector_string, max_distance, top_k)
-                #  2. Fetch all results with `cursor` into `results`
-                results = None
+                # Execute query using _get_search_query method
+                query = self._get_search_query(search_mode)
+                cursor.execute(query, (vector_string, vector_string, max_distance, top_k))
+                
+                # Fetch all results with cursor
+                results = cursor.fetchall()
 
                 for row in results:
                     if search_mode == SearchMode.COSINE_DISTANCE:

@@ -44,10 +44,12 @@ class DialEmbeddingsClient:
             "Content-Type": "application/json"
         }
 
+        # Convert single string to list if needed
+        input_list = inputs if isinstance(inputs, list) else [inputs]
+        
         request_data = {
-            # TODO:
-            #  Add `input` and `dimensions` parameters.
-            #  Details: https://dialx.ai/dial_api#operation/sendEmbeddingsRequest
+            "input": input_list,
+            "dimensions": dimensions
         }
 
         response = requests.post(
@@ -73,14 +75,15 @@ class DialEmbeddingsClient:
             #     ],
             #     ...
             #  }
+            
 
-            response_json = None # TODO: Parse to json (response.json())
-            data = None # TODO: Get `data`
+            response_json = response.json()  # Parse to json
+            data = response_json.get("data")  # Get `data`
             if print_response:
                 print("\n" + "=" * 50 + " RESPONSE " + "=" * 50)
                 print(json.dumps(response_json, indent=2))
                 print("=" * 108)
-            return None # TODO: Return self._from_data(data)
+            return self._from_data(data)  # Return self._from_data(data)
         raise Exception(f"HTTP {response.status_code}: {response.text}")
 
     def _from_data(self, data: list[dict]) -> dict[int, list[float]]:
